@@ -1,0 +1,6 @@
+environment                     = "hom"
+aws_region                      = "us-east-1"
+cluster_name                    = "eks-tech-challenge-hom"
+subnet_ids                      = ["subnet-0f8545b2a7f5196a2", "subnet-0f211081d9ccab538"]
+rds_clients_security_group_name = "g52-rds-tech-challenge-hom-clients"
+instance_class                  = "db.t3.micro"
