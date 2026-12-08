@@ -1,0 +1,101 @@
+package com.grupo52.billing.messaging;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.stereotype.Component;
+import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.sqs.model.Message;
+import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
+
+import java.util.List;
+
+// long polling na fila de comandos; só apaga a mensagem depois de processar (ou se for repetida)
+@Slf4j
+@Component
+@ConditionalOnProperty(name = "app.filas.consumir", havingValue = "true")
+public class ComandoListener implements SmartLifecycle {
+
+    private final SqsClient sqs;
+    private final Filas filas;
+    private final Despachante despachante;
+    private volatile boolean rodando;
+    private Thread thread;
+    private String url;
+
+    public ComandoListener(SqsClient sqs, Filas filas, Despachante despachante) {
+        this.sqs = sqs;
+        this.filas = filas;
+        this.despachante = despachante;
+    }
+
+    @Override
+    public void start() {
+        rodando = true;
+        thread = Thread.ofVirtual().name("comandos").start(this::loop);
+    }
+
+    @Override
+    public void stop() {
+        rodando = false;
+        if (thread != null) thread.interrupt();
+    }
+
+    @Override
+    public boolean isRunning() {
+        return rodando;
+    }
+
+    private void loop() {
+        while (rodando) {
+            try {
+                receberUmaVez();
+            } catch (Exception e) {
+                if (!rodando) return;
+                log.error("falha ao ler a fila de comandos", e);
+                pausa();
+            }
+        }
+    }
+
+    void receberUmaVez() {
+        if (url == null) url = sqs.getQueueUrl(r -> r.queueName(filas.entrada())).queueUrl();
+        List<Message> mensagens = sqs.receiveMessage(r -> r.queueUrl(url).maxNumberOfMessages(10).waitTimeSeconds(10)
+                .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT)).messages();
+        for (Message m : mensagens) {
+            if (tratar(m)) sqs.deleteMessage(r -> r.queueUrl(url).receiptHandle(m.receiptHandle()));
+        }
+    }
+
+    // false deixa a mensagem voltar depois do visibility timeout; na quinta vez ela vai para a dlq
+    boolean tratar(Message m) {
+        try {
+            despachante.processar(m.body(), tentativa(m));
+            return true;
+        } catch (MensagemDuplicada e) {
+            log.info(e.getMessage());
+            return true;
+        } catch (Exception e) {
+            log.error("falha ao processar a mensagem {}", m.messageId(), e);
+            return false;
+        }
+    }
+
+    // a cobrança usa para desistir na última tentativa antes da dlq
+    static int tentativa(Message m) {
+        String valor = m.attributes().get(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT);
+        try {
+            return valor == null ? 1 : Integer.parseInt(valor);
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+    }
+
+    private static void pausa() {
+        try {
+            Thread.sleep(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}
