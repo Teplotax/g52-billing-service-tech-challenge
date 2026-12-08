@@ -1,6 +1,14 @@
 spring:
   application:
     name: billing-service
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:billing}
+    username: ${DB_USERNAME:billing}
+    password: ${DB_PASSWORD:billing}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
 
 server:
   port: ${SERVER_PORT:8080}
@@ -15,6 +23,41 @@ management:
     health:
       probes:
         enabled: true
+  # smtp é opcional (SPRING_MAIL_HOST): sem ele os links só vão para o log
+  health:
+    mail:
+      enabled: false
 
 app:
   ambiente: ${ENVIRONMENT:local}
+  security:
+    enabled: ${AUTH_ENABLED:true}
+    jwt:
+      jwk-set-uri: ${JWT_JWK_SET_URI:}
+      issuer: ${JWT_ISSUER:g52-lambda-auth}
+      audience: ${JWT_AUDIENCE:tech-challenge-api}
+  aws:
+    region: ${AWS_REGION:us-east-1}
+  # nomes das filas vêm do configmap gerado pelo terraform
+  filas:
+    consumir: ${SQS_CONSUMIR:true}
+    entrada: ${SQS_FILA_ENTRADA:}
+    os: ${SQS_FILA_OS:}
+    # igual ao maxReceiveCount da fila de entrada
+    max-recebimentos: 5
+  outbox:
+    publicar: ${OUTBOX_PUBLICAR:true}
+    intervalo-ms: 1000
+    lote: 10
+  mercadopago:
+    base-url: ${MP_BASE_URL:https://api.mercadopago.com}
+    access-token: ${MP_ACCESS_TOKEN:}
+    webhook-secret: ${MP_WEBHOOK_SECRET:}
+    validade-horas: ${PAGAMENTO_VALIDADE_HORAS:24}
+    consultar-pendentes: ${MP_CONSULTAR_PENDENTES:true}
+    consulta-intervalo-ms: ${MP_CONSULTA_INTERVALO_MS:300000}
+  aprovacao:
+    base-url: ${API_BASE_URL:}
+    validade-horas: ${APROVACAO_VALIDADE_HORAS:72}
+  email:
+    remetente: ${MAIL_FROM:oficina@teplocar.com.br}
