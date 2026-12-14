@@ -15,6 +15,30 @@ A arquitetura completa, a saga e o contrato das mensagens estão em [`g52-app-te
 | Kubernetes | Namespace `billing` no cluster `eks-tech-challenge-<ambiente>`, exposto pelo ALB compartilhado (`group.order` 10) |
 | Rotas no ALB | `/ordensDeServico/*/aprovar`, `/ordensDeServico/*/recusar`, `/orcamentos`, `/pagamentos`, `/aprovacao` e `/webhooks/mercadopago`, além de `/billing/info` |
 
+## Rotas
+
+| Rota | Quem usa |
+|---|---|
+| `GET /orcamentos/{osId}` | Equipe e cliente (token por CPF, só o próprio) |
+| `POST /ordensDeServico/{osId}/aprovar` | Equipe e cliente. Corpo opcional `{"servicosAprovados": [ids]}`; sem corpo aprova todos |
+| `POST /ordensDeServico/{osId}/recusar` | Equipe e cliente. Corpo opcional `{"motivo": "..."}` |
+| `GET /pagamentos/{osId}` | Equipe e cliente, com o link de pagamento e os estornos |
+| `GET, POST /aprovacao/{osId}?token=...` | Página do link do e-mail do orçamento, sem login, validada pelo token HMAC |
+| `POST /webhooks/mercadopago` | Mercado Pago, sem login, validado pela assinatura `x-signature` |
+
+Os IDs de `servicosAprovados` são os do catálogo do Execution Service, os mesmos que seguem no `ReservarItens`. Aprovar ou recusar um orçamento que não está mais aguardando responde 409.
+
+## Saga e dados
+
+- Comandos recebidos: `GerarOrcamento`, `CancelarOrcamento`, `CriarCobranca`, `CancelarCobranca`, `EstornarPagamento` e `EmitirNotaFiscal`. As respostas vão para a outbox e dali para `g52-os-saga-replies`.
+- O ID de cada mensagem recebida é gravado em `mensagem_processada` na mesma transação do efeito. Mensagem repetida é descartada.
+- O orçamento guarda a cópia do cliente e do veículo e os itens do diagnóstico com o preço de catálogo. O cliente recebe o e-mail com o PDF e o link de aprovação; sem SMTP (`SPRING_MAIL_HOST`), o link vai para o log.
+- A cobrança cria uma preferência do Checkout Pro com `external_reference` igual ao ID da OS e `X-Idempotency-Key` igual ao ID da mensagem. Erro técnico no Mercado Pago devolve a mensagem para a fila; no quinto recebimento, antes da DLQ, a resposta é `CobrancaFalhou`.
+- O webhook não confia no corpo: confere a assinatura e consulta `GET /v1/payments/{id}`. Um job consulta as cobranças pendentes a cada 5 minutos, para o caso de notificação perdida.
+- `CancelarCobranca` confere no Mercado Pago se já existe pagamento aprovado antes de expirar a preferência. Se existir, estorna e responde `PagamentoEstornado`. Pagamento aprovado depois do cancelamento também é estornado.
+- As compensações sempre respondem, mesmo sem nada para desfazer. A nota fiscal é fictícia e vai por e-mail em PDF.
+- Outbox enviada e mensagens processadas com mais de 7 dias são apagadas uma vez por dia.
+
 ## Estrutura
 
 | Pasta | Conteúdo |
@@ -52,16 +76,25 @@ Com `destroy: true` no `.pipes.yml`, o mesmo fluxo remove os manifestos e depois
 | `AWS_ACCOUNT_ID` | Variável | Repositório | Role de deploy e bucket do state do Terraform |
 | `SONAR_TOKEN` | Secret | Repositório | Análise no SonarCloud; sem ele a etapa é pulada com aviso |
 | `NEW_RELIC_LICENSE_KEY` | Secret | Ambiente | Liga o agente do New Relic; sem ele o agente fica desligado |
+| `MP_ACCESS_TOKEN` | Secret | Ambiente | Access token do Mercado Pago (credencial de teste em dev e hom) |
+| `MP_WEBHOOK_SECRET` | Secret | Ambiente | Assinatura secreta do webhook, configurada no painel do Mercado Pago |
 
 ## Rodando localmente
 
 ```bash
 cd app
 ./mvnw verify
-./mvnw spring-boot:run
 ```
 
-O relatório de cobertura fica em `app/target/site/jacoco/index.html`. A aplicação sobe na porta 8080, e `GET /billing/info` devolve o nome do serviço e o ambiente.
+Os testes usam H2 no modo PostgreSQL com as migrations reais, e o Mercado Pago é simulado com WireMock. O relatório de cobertura fica em `app/target/site/jacoco/index.html`.
+
+Para subir a aplicação é preciso um PostgreSQL (`DB_HOST`, `DB_NAME`, `DB_USERNAME` e `DB_PASSWORD`, padrão `billing` em `localhost:5432`). Sem a Lambda e sem o SQS:
+
+```bash
+AUTH_ENABLED=false SQS_CONSUMIR=false OUTBOX_PUBLICAR=false ./mvnw spring-boot:run
+```
+
+Para falar com o Mercado Pago, informe `MP_ACCESS_TOKEN` (credencial de teste). Sem `API_BASE_URL` em HTTPS a preferência sai sem `notification_url`, e a confirmação chega pela consulta periódica. A aplicação sobe na porta 8080, e `GET /billing/info` devolve o nome do serviço e o ambiente.
 
 ## Repositórios do projeto
 
