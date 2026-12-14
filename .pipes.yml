@@ -14,7 +14,7 @@ sonar_project_key: "Teplotax_g52-billing-service-tech-challenge"
 # dev = develop, hom = release/*, prod = main
 environments:
   dev:
-    destroy: false
+    destroy: true
     eks_cluster_name: "eks-tech-challenge-dev"
     db_secret_name: "g52-rds-billing-dev/credentials"
   hom:
