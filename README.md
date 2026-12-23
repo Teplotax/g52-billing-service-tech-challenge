@@ -10,7 +10,7 @@ A arquitetura completa, a saga e o contrato das mensagens estão em [`g52-app-te
 |---|---|
 | Aplicação | Java 21 e Spring Boot 4, em `app/` |
 | Banco | RDS PostgreSQL próprio (`g52-rds-billing-<ambiente>`), criado pelo Terraform deste repositório, com as credenciais no secret `g52-rds-billing-<ambiente>/credentials`. |
-| Fila de entrada | `g52-billing-commands-<ambiente>`, com DLQ e `maxReceiveCount` 5 |
+| Fila de entrada | `g52-billing-commands-<ambiente>`, com DLQ e `maxReceiveCount` 5, criada pelo `g52-infra-sqs-tech-challenge` |
 | Envia para | `g52-os-saga-replies` |
 | Kubernetes | Namespace `billing` no cluster `eks-tech-challenge-<ambiente>`, exposto pelo ALB compartilhado (`group.order` 10) |
 | Rotas no ALB | `/ordensDeServico/*/aprovar`, `/ordensDeServico/*/recusar`, `/orcamentos`, `/pagamentos`, `/aprovacao` e `/webhooks/mercadopago`, além de `/billing/info` |
@@ -44,7 +44,7 @@ Os IDs de `servicosAprovados` são os do catálogo do Execution Service, os mesm
 | Pasta | Conteúdo |
 |---|---|
 | `app/` | Código, testes e Dockerfile (com o agente do New Relic) |
-| `infra/` | Terraform do serviço: ECR, role IRSA, fila de entrada com DLQ e o RDS PostgreSQL do serviço. Um `terraform.tfvars` por ambiente em `infra/inventories` |
+| `infra/` | Terraform do serviço: ECR, role IRSA (com permissão nas filas pelo nome) e o RDS PostgreSQL do serviço. Um `terraform.tfvars` por ambiente em `infra/inventories` |
 | `k8s/` | Namespace, service account, ConfigMap, Secret, Deployment, Service, Ingress e HPA |
 | `.pipes.yml` | Configuração das pipelines e flag `destroy` de cada ambiente |
 
@@ -105,6 +105,7 @@ Para falar com o Mercado Pago, informe `MP_ACCESS_TOKEN` (credencial de teste). 
 | [g52-execution-service-tech-challenge](https://github.com/Teplotax/g52-execution-service-tech-challenge) | Execution Service |
 | [g52-infra-eks-tech-challenge](https://github.com/Teplotax/g52-infra-eks-tech-challenge) | Cluster EKS e observabilidade |
 | [g52-infra-rds-tech-challenge](https://github.com/Teplotax/g52-infra-rds-tech-challenge) | Banco do OS Service |
+| [g52-infra-sqs-tech-challenge](https://github.com/Teplotax/g52-infra-sqs-tech-challenge) | Filas SQS e DLQs de todos os serviços |
 | [g52-infra-gateway-tech-challenge](https://github.com/Teplotax/g52-infra-gateway-tech-challenge) | REST API do API Gateway |
 | [g52-api-tech-challenge-v1-ext](https://github.com/Teplotax/g52-api-tech-challenge-v1-ext) | Contrato OpenAPI |
 | [g52-lambda-tech-challenge](https://github.com/Teplotax/g52-lambda-tech-challenge) | Autenticação |
