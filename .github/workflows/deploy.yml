@@ -274,7 +274,7 @@ jobs:
           done
           # configmap e secret não mudam o template do pod, então força o restart
           kubectl rollout restart deployment/$SERVICE -n $NS
-          kubectl rollout status deployment/$SERVICE -n $NS --timeout=300s
+          kubectl rollout status deployment/$SERVICE -n $NS --timeout=420s
 
       - name: Smoke test pelo ALB
         if: env.DESTROY != 'true'
