@@ -25,6 +25,7 @@ import com.grupo52.billing.messaging.Processadas;
 import com.grupo52.billing.messaging.Respostas;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -80,18 +81,19 @@ public class CobrancaUseCase {
         this.maxRecebimentos = maxRecebimentos;
     }
 
-    // passo 6 da saga. Erro técnico devolve a mensagem para a fila; no último recebimento antes da dlq vira CobrancaFalhou
+    // cobra o serviço pronto; pedida de novo, repete o link ou renova o vencido. Erro técnico devolve a mensagem para a fila; no último recebimento antes da dlq vira CobrancaFalhou
     public void criar(Comando c, BigDecimal valorPedido, int tentativa) {
         naoProcessada(c);
-        Optional<Pagamento> existente = pagamentos.findByOsId(c.osId());
-        if (existente.isPresent()) {
-            Pagamento p = existente.get();
-            if (p.getStatus() == StatusPagamento.PENDENTE || p.getStatus() == StatusPagamento.APROVADO) {
-                responder(c, Eventos.COBRANCA_CRIADA, Eventos.cobrancaCriada(p));
-            } else {
-                responder(c, Eventos.COBRANCA_FALHOU, Eventos.motivo("Cobrança da OS já foi encerrada: " + p.getStatus()));
+        Pagamento existente = pagamentos.findByOsId(c.osId()).orElse(null);
+        if (existente != null) {
+            if (!existente.emAberto() && existente.getStatus() != StatusPagamento.APROVADO) {
+                responder(c, Eventos.COBRANCA_FALHOU, Eventos.motivo("Cobrança da OS já foi encerrada: " + existente.getStatus()));
+                return;
             }
-            return;
+            if (!existente.emAberto() || !existente.vencido(LocalDateTime.now(clock))) {
+                responder(c, Eventos.COBRANCA_CRIADA, Eventos.cobrancaCriada(existente));
+                return;
+            }
         }
         Orcamento o = orcamentos.findByOsId(c.osId()).orElse(null);
         if (o == null || o.getStatus() != StatusOrcamento.APROVADO) {
@@ -107,6 +109,13 @@ public class CobrancaUseCase {
         Instant expira = clock.instant().plus(validade);
         Preferencia pref;
         try {
+            // pago no link antigo e a notificação se perdeu: confirma em vez de cobrar outra vez
+            PagamentoMp pago = existente == null ? null : aprovadoNoMp(existente);
+            if (pago != null) {
+                aplicar(pago);
+                tx.executeWithoutResult(s -> processadas.registrar(c));
+                return;
+            }
             pref = mp.criarPreferencia(c.osId(), "Ordem de Serviço #" + c.osId(), valor, o.getCliente().email(),
                     notificationUrl, expira, c.messageId());
         } catch (MercadoPagoException e) {
@@ -117,31 +126,38 @@ public class CobrancaUseCase {
         }
 
         LocalDateTime agora = LocalDateTime.now(clock);
-        Pagamento p = Pagamento.builder()
-                .osId(c.osId())
-                .orcamentoId(o.getId())
-                .status(StatusPagamento.PENDENTE)
-                .valor(valor)
-                .preferenciaId(pref.id())
-                .link(pref.link())
-                .expiraEm(LocalDateTime.ofInstant(expira, ZoneOffset.UTC))
-                .criadoEm(agora)
-                .atualizadoEm(agora)
-                .build();
-        tx.executeWithoutResult(s -> {
+        LocalDateTime expiraEm = LocalDateTime.ofInstant(expira, ZoneOffset.UTC);
+        Pagamento p = tx.execute(s -> {
             processadas.registrar(c);
-            pagamentos.save(p);
-            respostas.enviar(c, Eventos.COBRANCA_CRIADA, Eventos.cobrancaCriada(p));
+            Pagamento atual;
+            if (existente == null) {
+                atual = pagamentos.save(Pagamento.builder()
+                        .osId(c.osId())
+                        .orcamentoId(o.getId())
+                        .status(StatusPagamento.PENDENTE)
+                        .valor(valor)
+                        .preferenciaId(pref.id())
+                        .link(pref.link())
+                        .expiraEm(expiraEm)
+                        .criadoEm(agora)
+                        .atualizadoEm(agora)
+                        .build());
+            } else {
+                atual = pagamentos.findById(existente.getId()).orElseThrow();
+                atual.renovar(pref.id(), pref.link(), expiraEm, agora);
+            }
+            respostas.enviar(c, Eventos.COBRANCA_CRIADA, Eventos.cobrancaCriada(atual));
+            return atual;
         });
         notificador.cobranca(o, p);
     }
 
-    // compensação do passo 6; se o pagamento já tinha sido aprovado, estorna
+    // cancelar e estornar: a saga cobra só com o serviço pronto e não manda mais esses comandos.
+    // Se o pagamento já tinha sido aprovado, cancelar também estorna
     public void cancelar(Comando c, String motivo) {
         encerrar(c, motivo, Eventos.COBRANCA_CANCELADA);
     }
 
-    // compensação depois do pagamento
     public void estornar(Comando c, String motivo) {
         encerrar(c, motivo, Eventos.PAGAMENTO_ESTORNADO);
     }
@@ -158,7 +174,8 @@ public class CobrancaUseCase {
             responder(c, Eventos.PAGAMENTO_ESTORNADO, Eventos.pagamentoEstornado(ultimoEstorno(p)));
             return;
         }
-        String pago = p.getStatus() == StatusPagamento.APROVADO ? p.getMpPagamentoId() : aprovadoNoMp(p);
+        String pago = p.getStatus() == StatusPagamento.APROVADO ? p.getMpPagamentoId()
+                : Optional.ofNullable(aprovadoNoMp(p)).map(PagamentoMp::id).orElse(null);
         if (pago != null) {
             EstornoMp e = mp.estornar(pago, c.messageId());
             tx.executeWithoutResult(s -> {
@@ -169,7 +186,7 @@ public class CobrancaUseCase {
             });
             return;
         }
-        if (p.pendente()) expirar(p);
+        expirar(p);
         tx.executeWithoutResult(s -> {
             processadas.registrar(c);
             pagamentos.findById(p.getId()).orElseThrow().cancelar(motivo, LocalDateTime.now(clock));
@@ -196,9 +213,10 @@ public class CobrancaUseCase {
 
     // job de 5 em 5 minutos, para notificação perdida (ADR-013)
     public void consultarPendentes(int lote) {
-        for (Pagamento p : pagamentos.findByStatusOrderByAtualizadoEm(StatusPagamento.PENDENTE, org.springframework.data.domain.Limit.of(lote))) {
+        for (Pagamento p : pagamentos.findByStatusInOrderByAtualizadoEm(
+                List.of(StatusPagamento.PENDENTE, StatusPagamento.RECUSADO), Limit.of(lote))) {
             try {
-                List<PagamentoMp> lista = mp.pagamentosDaOs(p.getOsId());
+                List<PagamentoMp> lista = noMp(p);
                 lista.stream().filter(PagamentoMp::aprovado).findFirst()
                         .or(() -> lista.stream().findFirst())
                         .ifPresent(this::aplicar);
@@ -216,7 +234,11 @@ public class CobrancaUseCase {
             log.warn("pagamento {} do mercado pago sem cobrança para a OS {}", pm.id(), pm.osId());
             return;
         }
-        if (pm.aprovado() && (p.getStatus() == StatusPagamento.CANCELADO || p.getStatus() == StatusPagamento.RECUSADO)) {
+        if (pm.aprovado() && p.getStatus() == StatusPagamento.APROVADO && !pm.id().equals(p.getMpPagamentoId())) {
+            estornarRepetido(p, pm);
+            return;
+        }
+        if (pm.aprovado() && p.getStatus() == StatusPagamento.CANCELADO) {
             // pago depois do cancelamento: o cliente nunca fica cobrado por OS cancelada
             EstornoMp e = mp.estornar(pm.id(), "tardio-" + pm.id());
             tx.executeWithoutResult(s -> registrarEstorno(pagamentos.findById(p.getId()).orElseThrow(), pm.id(), e,
@@ -232,10 +254,20 @@ public class CobrancaUseCase {
             } else if (pm.recusado() && atual.recusar(pm.id(), pm.detalhe(), agora)) {
                 respostas.enviar(orcamento(atual), Eventos.PAGAMENTO_RECUSADO,
                         new Eventos.PagamentoRecusado(pm.id(), pm.detalhe()));
-            } else if (pm.devolvido() && atual.getStatus() == StatusPagamento.APROVADO) {
+            } else if (pm.devolvido() && atual.getStatus() == StatusPagamento.APROVADO && pm.id().equals(atual.getMpPagamentoId())) {
                 atual.estornar("Devolvido no Mercado Pago: " + pm.status(), agora);
             }
         });
+    }
+
+    // o cliente pagou duas vezes, por exemplo um boleto do link antigo; fica o primeiro
+    private void estornarRepetido(Pagamento p, PagamentoMp pm) {
+        EstornoMp e = mp.estornar(pm.id(), "repetido-" + pm.id());
+        if (estornos.findByPagamentoId(p.getId()).stream().anyMatch(x -> e.id().equals(x.getMpEstornoId()))) return;
+        estornos.save(Estorno.builder().pagamentoId(p.getId()).mpEstornoId(e.id())
+                .valor(e.valor() != null ? e.valor() : pm.valor()).motivo("Pagamento repetido")
+                .criadoEm(LocalDateTime.now(clock)).build());
+        log.warn("pagamento {} da OS {} repetido, estornado", pm.id(), p.getOsId());
     }
 
     @Transactional(readOnly = true)
@@ -246,9 +278,15 @@ public class CobrancaUseCase {
         return PagamentoResponse.of(p, estornos.findByPagamentoId(p.getId()));
     }
 
-    // corrida entre a confirmação e o cancelamento: confere no mercado pago antes de cancelar
-    private String aprovadoNoMp(Pagamento p) {
-        return mp.pagamentosDaOs(p.getOsId()).stream().filter(PagamentoMp::aprovado).map(PagamentoMp::id).findFirst().orElse(null);
+    private PagamentoMp aprovadoNoMp(Pagamento p) {
+        return noMp(p).stream().filter(PagamentoMp::aprovado).findFirst().orElse(null);
+    }
+
+    // banco recriado repete os ids das OS, então pagamento anterior à cobrança é de outra OS
+    private List<PagamentoMp> noMp(Pagamento p) {
+        Instant inicio = p.getCriadoEm().toInstant(ZoneOffset.UTC).minusSeconds(60);
+        return mp.pagamentosDaOs(p.getOsId()).stream()
+                .filter(m -> m.criadoEm() == null || !m.criadoEm().isBefore(inicio)).toList();
     }
 
     private void expirar(Pagamento p) {
