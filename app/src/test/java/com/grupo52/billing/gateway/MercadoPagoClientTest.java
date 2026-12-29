@@ -21,10 +21,10 @@ class MercadoPagoClientTest {
 
     @Test
     void statusDoPagamento() {
-        assertThat(new PagamentoMp("1", "approved", null, 1L, BigDecimal.ONE, "pix").aprovado()).isTrue();
-        assertThat(new PagamentoMp("1", "cancelled", null, 1L, null, null).recusado()).isTrue();
-        assertThat(new PagamentoMp("1", "charged_back", null, 1L, null, null).devolvido()).isTrue();
-        PagamentoMp pendente = new PagamentoMp("1", "in_process", null, 1L, null, null);
+        assertThat(new PagamentoMp("1", "approved", null, 1L, BigDecimal.ONE, "pix", null).aprovado()).isTrue();
+        assertThat(new PagamentoMp("1", "cancelled", null, 1L, null, null, null).recusado()).isTrue();
+        assertThat(new PagamentoMp("1", "charged_back", null, 1L, null, null, null).devolvido()).isTrue();
+        PagamentoMp pendente = new PagamentoMp("1", "in_process", null, 1L, null, null, null);
         assertThat(pendente.aprovado() || pendente.recusado() || pendente.devolvido()).isFalse();
     }
 }

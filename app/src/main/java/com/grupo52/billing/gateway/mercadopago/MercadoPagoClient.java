@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -119,9 +120,10 @@ public class MercadoPagoClient {
         } catch (NumberFormatException e) {
             log.warn("external_reference fora do padrão: {}", ref);
         }
+        String criado = texto(p, "date_created");
         BigDecimal valor = p.hasNonNull("transaction_amount") ? p.get("transaction_amount").decimalValue() : null;
         return new PagamentoMp(texto(p, "id"), texto(p, "status"), texto(p, "status_detail"), osId, valor,
-                texto(p, "payment_method_id"));
+                texto(p, "payment_method_id"), criado == null ? null : OffsetDateTime.parse(criado).toInstant());
     }
 
     private static String texto(JsonNode n, String campo) {

@@ -33,9 +33,10 @@ Os IDs de `servicosAprovados` são os do catálogo do Execution Service, os mesm
 - Comandos recebidos: `GerarOrcamento`, `CancelarOrcamento`, `CriarCobranca`, `CancelarCobranca`, `EstornarPagamento` e `EmitirNotaFiscal`. As respostas vão para a outbox e dali para `g52-os-saga-replies`.
 - O ID de cada mensagem recebida é gravado em `mensagem_processada` na mesma transação do efeito. Mensagem repetida é descartada.
 - O orçamento guarda a cópia do cliente e do veículo e os itens do diagnóstico com o preço de catálogo. O cliente recebe o e-mail com o PDF e o link de aprovação; sem SMTP (`SPRING_MAIL_HOST`), o link vai para o log.
-- A cobrança cria uma preferência do Checkout Pro com `external_reference` igual ao ID da OS e `X-Idempotency-Key` igual ao ID da mensagem. Erro técnico no Mercado Pago devolve a mensagem para a fila; no quinto recebimento, antes da DLQ, a resposta é `CobrancaFalhou`.
-- O webhook não confia no corpo: confere a assinatura e consulta `GET /v1/payments/{id}`. Um job consulta as cobranças pendentes a cada 5 minutos, para o caso de notificação perdida.
-- `CancelarCobranca` confere no Mercado Pago se já existe pagamento aprovado antes de expirar a preferência. Se existir, estorna e responde `PagamentoEstornado`. Pagamento aprovado depois do cancelamento também é estornado.
+- A cobrança vem com o serviço pronto. Ela cria uma preferência do Checkout Pro com `external_reference` igual ao ID da OS e `X-Idempotency-Key` igual ao ID da mensagem. Erro técnico no Mercado Pago devolve a mensagem para a fila; no quinto recebimento, antes da DLQ, a resposta é `CobrancaFalhou`.
+- Pagamento recusado continua em aberto, no mesmo link. Um `CriarCobranca` repetido devolve o link atual ou, se ele venceu, confere no Mercado Pago se já foi pago e cria outro no mesmo pagamento. Um segundo pagamento aprovado da mesma OS é estornado.
+- O webhook não confia no corpo: confere a assinatura e consulta `GET /v1/payments/{id}`. Um job consulta as cobranças em aberto a cada 5 minutos, para o caso de notificação perdida, e ignora pagamento anterior à cobrança (banco recriado repete os IDs das OS).
+- `CancelarCobranca` e `EstornarPagamento` continuam aceitos, mas a saga não os envia mais. `CancelarCobranca` confere no Mercado Pago se já existe pagamento aprovado antes de expirar a preferência. Se existir, estorna e responde `PagamentoEstornado`. Pagamento aprovado depois do cancelamento também é estornado.
 - As compensações sempre respondem, mesmo sem nada para desfazer. A nota fiscal é fictícia e vai por e-mail em PDF.
 - Outbox enviada e mensagens processadas com mais de 7 dias são apagadas uma vez por dia.
 
