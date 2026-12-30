@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.JsonNode;
 
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
@@ -207,8 +208,88 @@ class CobrancaIntegracaoTest extends IntegracaoBase {
         comando("CancelarCobranca", OS, "{\"motivo\":\"pagamento recusado\"}");
         assertThat(statusPagamento()).isEqualTo("CANCELADO");
         assertThat(respostas("CobrancaCancelada")).hasSize(1);
-        // recusado não tem preferência para expirar
-        MP.verify(0, putRequestedFor(urlPathMatching("/checkout/preferences/.*")));
+        // recusado ainda tem link valendo
+        MP.verify(1, putRequestedFor(urlPathMatching("/checkout/preferences/.*")));
+    }
+
+    @Test
+    void pagamentoRecusadoPodeSerTentadoDeNovo() throws Exception {
+        criarCobranca();
+        MP.stubFor(get("/v1/payments/556").willReturn(okJson(pagamento("556", "rejected"))));
+        MP.stubFor(get("/v1/payments/557").willReturn(okJson(pagamento("557", "approved"))));
+        webhook("556");
+        webhook("556");
+        assertThat(respostas("PagamentoRecusado")).hasSize(1);
+
+        webhook("557").andExpect(status().isOk());
+        assertThat(statusPagamento()).isEqualTo("APROVADO");
+        assertThat(resposta("PagamentoConfirmado").at("/payload/mpPagamentoId").asString()).isEqualTo("557");
+        MP.verify(0, postRequestedFor(urlPathMatching("/v1/payments/.*/refunds")));
+    }
+
+    @Test
+    void linkVencidoEhRenovadoNoMesmoPagamento() throws Exception {
+        criarCobranca();
+        jdbc.update("update pagamento set status = 'RECUSADO', expira_em = ?", LocalDateTime.of(2020, 1, 1, 0, 0));
+        MP.stubFor(post("/checkout/preferences").willReturn(okJson("{\"id\":\"pref-31\",\"init_point\":\"https://mp.teste/novo\"}")));
+
+        criarCobranca();
+
+        assertThat(respostas("CobrancaCriada")).hasSize(2);
+        assertThat(resposta("CobrancaCriada").at("/payload/link").asString()).isEqualTo("https://mp.teste/novo");
+        assertThat(jdbc.queryForObject("select count(*) from pagamento", Integer.class)).isEqualTo(1);
+        mvc.perform(MockMvcRequestBuilders.get("/pagamentos/" + OS))
+                .andExpect(jsonPath("$.status").value("PENDENTE"))
+                .andExpect(jsonPath("$.link").value("https://mp.teste/novo"));
+        // orçamento e os dois links
+        verify(mail, times(3)).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void linkVencidoMasPagoConfirmaSemCobrarDeNovo() {
+        criarCobranca();
+        jdbc.update("update pagamento set expira_em = ?", LocalDateTime.of(2020, 1, 1, 0, 0));
+        MP.stubFor(get(urlPathEqualTo("/v1/payments/search")).willReturn(okJson(
+                "{\"results\":[" + pagamento("558", "approved") + "]}")));
+
+        criarCobranca();
+
+        assertThat(statusPagamento()).isEqualTo("APROVADO");
+        assertThat(respostas("PagamentoConfirmado")).hasSize(1);
+        MP.verify(1, postRequestedFor(urlEqualTo("/checkout/preferences")));
+    }
+
+    @Test
+    void segundoPagamentoAprovadoEhEstornado() throws Exception {
+        criarCobranca();
+        MP.stubFor(get("/v1/payments/555").willReturn(okJson(pagamento("555", "approved"))));
+        MP.stubFor(get("/v1/payments/559").willReturn(okJson(pagamento("559", "approved"))));
+        MP.stubFor(post("/v1/payments/559/refunds").willReturn(okJson("{\"id\":9004}")));
+        webhook("555");
+        webhook("559").andExpect(status().isOk());
+        webhook("559").andExpect(status().isOk());
+
+        MP.verify(postRequestedFor(urlEqualTo("/v1/payments/559/refunds")).withHeader("X-Idempotency-Key", equalTo("repetido-559")));
+        MP.verify(0, postRequestedFor(urlEqualTo("/v1/payments/555/refunds")));
+
+        // a notificação do estorno do repetido não mexe no pagamento que valeu
+        MP.stubFor(get("/v1/payments/559").willReturn(okJson(pagamento("559", "refunded"))));
+        webhook("559");
+        assertThat(statusPagamento()).isEqualTo("APROVADO");
+        mvc.perform(MockMvcRequestBuilders.get("/pagamentos/" + OS))
+                .andExpect(jsonPath("$.mpPagamentoId").value("555"))
+                .andExpect(jsonPath("$.estornos.length()").value(1))
+                .andExpect(jsonPath("$.estornos[0].valor").value(225.0));
+    }
+
+    @Test
+    void consultaIgnoraPagamentoDeOutraOsComOMesmoId() {
+        criarCobranca();
+        String antigo = pagamento("560", "approved").replace("{\"id\"", "{\"date_created\":\"2020-01-01T10:00:00.000-04:00\",\"id\"");
+        MP.stubFor(get(urlPathEqualTo("/v1/payments/search")).willReturn(okJson("{\"results\":[" + antigo + "]}")));
+        cobrancas.consultarPendentes(10);
+        assertThat(statusPagamento()).isEqualTo("PENDENTE");
+        assertThat(respostas("PagamentoConfirmado")).isEmpty();
     }
 
     @Test
