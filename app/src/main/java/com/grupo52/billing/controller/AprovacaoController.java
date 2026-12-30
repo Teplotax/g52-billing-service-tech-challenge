@@ -74,7 +74,7 @@ public class AprovacaoController {
             }
             OrcamentoResponse o = useCase.aprovar(osId, servicosAprovados, false);
             return pagina(HttpStatus.OK, "Orçamento da OS #" + osId + " aprovado, no valor de " + dinheiro(o.totalAprovado())
-                    + ". O link de pagamento chega por e-mail.");
+                    + ". O link de pagamento chega por e-mail quando o serviço ficar pronto.");
         } catch (NaoEncontradoException e) {
             return pagina(HttpStatus.NOT_FOUND, "Orçamento não encontrado.");
         } catch (ConflitoException e) {

@@ -1,12 +1,12 @@
 package com.grupo52.billing.messaging;
 
 import com.grupo52.billing.dto.evento.GerarOrcamento;
+import com.grupo52.billing.observability.Rastreio;
 import com.grupo52.billing.usecase.CobrancaUseCase;
 import com.grupo52.billing.usecase.NotaFiscalUseCase;
 import com.grupo52.billing.usecase.OrcamentoUseCase;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -32,19 +32,16 @@ public class Despachante {
             log.error("mensagem sem messageId, type ou osId descartada: {}", corpo);
             return;
         }
-        if (c.correlationId() != null) MDC.put("correlationId", c.correlationId());
-        try {
-            switch (c.type()) {
-                case "GerarOrcamento" -> orcamentos.gerar(c, json.treeToValue(c.payload(), GerarOrcamento.class));
-                case "CancelarOrcamento" -> orcamentos.cancelar(c, c.texto("motivo"));
-                case "CriarCobranca" -> cobrancas.criar(c, decimal(c.payload(), "valor"), tentativa);
-                case "CancelarCobranca" -> cobrancas.cancelar(c, c.texto("motivo"));
-                case "EstornarPagamento" -> cobrancas.estornar(c, c.texto("motivo"));
-                case "EmitirNotaFiscal" -> notas.emitir(c);
-                default -> log.warn("comando desconhecido {} descartado", c.type());
-            }
-        } finally {
-            MDC.remove("correlationId");
+        // quem limpa é o listener, para o log de erro ainda sair com os ids
+        Rastreio.marcar(c.correlationId(), c.sagaId(), c.osId());
+        switch (c.type()) {
+            case "GerarOrcamento" -> orcamentos.gerar(c, json.treeToValue(c.payload(), GerarOrcamento.class));
+            case "CancelarOrcamento" -> orcamentos.cancelar(c, c.texto("motivo"));
+            case "CriarCobranca" -> cobrancas.criar(c, decimal(c.payload(), "valor"), tentativa);
+            case "CancelarCobranca" -> cobrancas.cancelar(c, c.texto("motivo"));
+            case "EstornarPagamento" -> cobrancas.estornar(c, c.texto("motivo"));
+            case "EmitirNotaFiscal" -> notas.emitir(c);
+            default -> log.warn("comando desconhecido {} descartado", c.type());
         }
     }
 
