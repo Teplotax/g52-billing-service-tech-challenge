@@ -47,8 +47,8 @@ public class Documentos {
 
     public String cobranca(Orcamento o, Pagamento p) {
         StringBuilder sb = inicio("Pagamento - Ordem de Serviço #" + o.getOsId());
-        sb.append("<p>Olá, ").append(esc(o.getCliente().nome())).append(". Os serviços aprovados somam <strong>")
-                .append(dinheiro(p.getValor())).append("</strong>.</p>");
+        sb.append("<p>Olá, ").append(esc(o.getCliente().nome())).append(". O serviço do seu veículo está pronto. O total é de <strong>")
+                .append(dinheiro(p.getValor())).append("</strong>, e a retirada é liberada depois do pagamento.</p>");
         if (p.getExpiraEm() != null) {
             sb.append("<p>O link vale até ").append(DATA.format(p.getExpiraEm())).append(" (UTC).</p>");
         }

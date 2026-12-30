@@ -1,6 +1,7 @@
 package com.grupo52.billing.messaging;
 
 import com.grupo52.billing.domain.Orcamento;
+import com.grupo52.billing.observability.Rastreio;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
@@ -37,6 +38,7 @@ public class Respostas {
     }
 
     private void registrar(String tipo, String sagaId, Long osId, String correlationId, Object payload) {
+        Rastreio.marcar(null, sagaId, osId);
         UUID id = UUID.randomUUID();
         Envelope<Object> envelope = new Envelope<>(id, tipo, sagaId, osId, correlationId, clock.instant(), Envelope.PRODUCER, payload);
         LocalDateTime agora = LocalDateTime.now(clock);
@@ -45,6 +47,8 @@ public class Respostas {
                 .destino(DESTINO)
                 .tipo(tipo)
                 .correlationId(correlationId)
+                .sagaId(sagaId)
+                .trace(Rastreio.trace())
                 .corpo(mapper.writeValueAsString(envelope))
                 .criadoEm(agora)
                 .proximaTentativa(agora)

@@ -47,20 +47,22 @@ public class Pagamento {
 
     // as transições devolvem false quando não há nada a fazer, para o chamador não responder duas vezes
     public boolean confirmar(String mpPagamentoId, String metodo, LocalDateTime agora) {
-        if (status != StatusPagamento.PENDENTE) return false;
+        if (!emAberto()) return false;
         this.mpPagamentoId = mpPagamentoId;
         this.metodo = metodo;
+        detalhe = null;
         return mudar(StatusPagamento.APROVADO, null, agora);
     }
 
+    // recusado é só a última tentativa: o link continua valendo
     public boolean recusar(String mpPagamentoId, String detalhe, LocalDateTime agora) {
-        if (status != StatusPagamento.PENDENTE) return false;
+        if (!emAberto() || (status == StatusPagamento.RECUSADO && mpPagamentoId.equals(this.mpPagamentoId))) return false;
         this.mpPagamentoId = mpPagamentoId;
         return mudar(StatusPagamento.RECUSADO, detalhe, agora);
     }
 
     public boolean cancelar(String motivo, LocalDateTime agora) {
-        if (status != StatusPagamento.PENDENTE && status != StatusPagamento.RECUSADO) return false;
+        if (!emAberto()) return false;
         return mudar(StatusPagamento.CANCELADO, motivo, agora);
     }
 
@@ -75,8 +77,21 @@ public class Pagamento {
         return mudar(StatusPagamento.ESTORNADO, motivo, agora);
     }
 
-    public boolean pendente() {
-        return status == StatusPagamento.PENDENTE;
+    public boolean emAberto() {
+        return status == StatusPagamento.PENDENTE || status == StatusPagamento.RECUSADO;
+    }
+
+    public boolean vencido(LocalDateTime agora) {
+        return expiraEm != null && !agora.isBefore(expiraEm);
+    }
+
+    // o link venceu sem pagamento
+    public void renovar(String preferenciaId, String link, LocalDateTime expiraEm, LocalDateTime agora) {
+        this.preferenciaId = preferenciaId;
+        this.link = link;
+        this.expiraEm = expiraEm;
+        detalhe = null;
+        mudar(StatusPagamento.PENDENTE, null, agora);
     }
 
     private boolean mudar(StatusPagamento novo, String detalhe, LocalDateTime agora) {
