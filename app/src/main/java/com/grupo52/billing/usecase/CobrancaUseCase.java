@@ -23,6 +23,7 @@ import com.grupo52.billing.messaging.Comando;
 import com.grupo52.billing.messaging.MensagemDuplicada;
 import com.grupo52.billing.messaging.Processadas;
 import com.grupo52.billing.messaging.Respostas;
+import com.grupo52.billing.observability.EventosNegocio;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Limit;
@@ -149,6 +150,7 @@ public class CobrancaUseCase {
             respostas.enviar(c, Eventos.COBRANCA_CRIADA, Eventos.cobrancaCriada(atual));
             return atual;
         });
+        EventosNegocio.pagamento(p.getOsId(), "COBRADO", p.getValor(), null);
         notificador.cobranca(o, p);
     }
 
@@ -251,11 +253,14 @@ public class CobrancaUseCase {
             LocalDateTime agora = LocalDateTime.now(clock);
             if (pm.aprovado() && atual.confirmar(pm.id(), pm.metodo(), agora)) {
                 respostas.enviar(orcamento(atual), Eventos.PAGAMENTO_CONFIRMADO, Eventos.pagamentoConfirmado(atual));
+                DepoisDoCommit.executar(() -> EventosNegocio.pagamento(atual.getOsId(), "APROVADO", atual.getValor(), pm.metodo()));
             } else if (pm.recusado() && atual.recusar(pm.id(), pm.detalhe(), agora)) {
                 respostas.enviar(orcamento(atual), Eventos.PAGAMENTO_RECUSADO,
                         new Eventos.PagamentoRecusado(pm.id(), pm.detalhe()));
+                DepoisDoCommit.executar(() -> EventosNegocio.pagamento(atual.getOsId(), "RECUSADO", atual.getValor(), pm.detalhe()));
             } else if (pm.devolvido() && atual.getStatus() == StatusPagamento.APROVADO && pm.id().equals(atual.getMpPagamentoId())) {
                 atual.estornar("Devolvido no Mercado Pago: " + pm.status(), agora);
+                DepoisDoCommit.executar(() -> EventosNegocio.pagamento(atual.getOsId(), "ESTORNADO", atual.getValor(), pm.status()));
             }
         });
     }
@@ -268,6 +273,7 @@ public class CobrancaUseCase {
                 .valor(e.valor() != null ? e.valor() : pm.valor()).motivo("Pagamento repetido")
                 .criadoEm(LocalDateTime.now(clock)).build());
         log.warn("pagamento {} da OS {} repetido, estornado", pm.id(), p.getOsId());
+        EventosNegocio.pagamento(p.getOsId(), "ESTORNADO", pm.valor(), "repetido");
     }
 
     @Transactional(readOnly = true)
@@ -303,6 +309,7 @@ public class CobrancaUseCase {
         LocalDateTime agora = LocalDateTime.now(clock);
         if (p.getStatus() != StatusPagamento.APROVADO) p.aprovadoDepoisDeCancelado(mpPagamentoId, null);
         p.estornar(motivo, agora);
+        DepoisDoCommit.executar(() -> EventosNegocio.pagamento(p.getOsId(), "ESTORNADO", p.getValor(), motivo));
         return estornos.save(Estorno.builder().pagamentoId(p.getId()).mpEstornoId(e.id())
                 .valor(e.valor() != null ? e.valor() : p.getValor()).motivo(motivo).criadoEm(agora).build());
     }

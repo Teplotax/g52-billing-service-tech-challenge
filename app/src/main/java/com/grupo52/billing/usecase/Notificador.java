@@ -3,6 +3,8 @@ package com.grupo52.billing.usecase;
 import com.grupo52.billing.domain.NotaFiscal;
 import com.grupo52.billing.domain.Orcamento;
 import com.grupo52.billing.domain.Pagamento;
+import com.grupo52.billing.observability.EventosNegocio;
+import com.grupo52.billing.observability.Rastreio;
 import jakarta.mail.internet.MimeMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -75,6 +77,8 @@ public class Notificador {
             sender.send(mensagem);
         } catch (Exception e) {
             log.error("falha ao enviar '{}' da OS {}", assunto, o.getOsId(), e);
+            Rastreio.marcar(null, null, o.getOsId());
+            EventosNegocio.integracaoFalha("EMAIL", assunto.split(" - ")[0], e);
         }
     }
 

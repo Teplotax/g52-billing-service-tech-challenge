@@ -1,5 +1,6 @@
 package com.grupo52.billing.gateway.mercadopago;
 
+import com.grupo52.billing.observability.EventosNegocio;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatusCode;
@@ -103,11 +104,13 @@ public class MercadoPagoClient {
         try {
             return chamada.get();
         } catch (RestClientResponseException e) {
+            EventosNegocio.integracaoFalha("MERCADO_PAGO", operacao, e);
             HttpStatusCode s = e.getStatusCode();
             boolean tecnico = s.is5xxServerError() || s.value() == 429;
             throw new MercadoPagoException("mercado pago respondeu " + s.value() + " ao " + operacao + ": "
                     + e.getResponseBodyAsString(), tecnico, e);
         } catch (RestClientException e) {
+            EventosNegocio.integracaoFalha("MERCADO_PAGO", operacao, e);
             throw new MercadoPagoException("falha ao " + operacao + " no mercado pago: " + e.getMessage(), true, e);
         }
     }

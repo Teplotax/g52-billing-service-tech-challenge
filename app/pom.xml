@@ -17,6 +17,7 @@
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<jacoco.version>0.8.12</jacoco.version>
 		<awssdk.version>2.46.7</awssdk.version>
+		<newrelic.version>9.5.0</newrelic.version>
 		<openhtmltopdf.version>1.0.10</openhtmltopdf.version>
 		<wiremock.version>3.13.1</wiremock.version>
 		<jacoco.minimo>0.80</jacoco.minimo>
@@ -67,6 +68,11 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-mail</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>com.newrelic.agent.java</groupId>
+			<artifactId>newrelic-api</artifactId>
+			<version>${newrelic.version}</version>
 		</dependency>
 		<dependency>
 			<groupId>com.openhtmltopdf</groupId>

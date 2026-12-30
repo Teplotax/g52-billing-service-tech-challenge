@@ -1,5 +1,6 @@
 package com.grupo52.billing.messaging;
 
+import com.grupo52.billing.observability.Rastreio;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -58,6 +59,8 @@ public class OutboxPublisher {
         Map<String, MessageAttributeValue> atributos = new HashMap<>();
         atributos.put("type", texto(msg.getTipo()));
         if (msg.getCorrelationId() != null) atributos.put("correlationId", texto(msg.getCorrelationId()));
+        if (msg.getSagaId() != null) atributos.put("sagaId", texto(msg.getSagaId()));
+        if (msg.getTrace() != null) atributos.put(Rastreio.TRACE, texto(msg.getTrace()));
 
         sqs.sendMessage(r -> r.queueUrl(url).messageBody(msg.getCorpo()).messageAttributes(atributos));
     }

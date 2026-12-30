@@ -1,5 +1,7 @@
 package com.grupo52.billing.usecase;
 
+import com.grupo52.billing.observability.Rastreio;
+import com.newrelic.api.agent.Trace;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -18,7 +20,12 @@ public class ConsultaPendentes {
     private int lote;
 
     @Scheduled(fixedDelayString = "${app.mercadopago.consulta-intervalo-ms:300000}", initialDelayString = "60000")
+    @Trace(dispatcher = true)
     public void consultar() {
-        cobrancas.consultarPendentes(lote);
+        try {
+            cobrancas.consultarPendentes(lote);
+        } finally {
+            Rastreio.limpar();
+        }
     }
 }

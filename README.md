@@ -78,7 +78,7 @@ Com `destroy: true` no `.pipes.yml`, o mesmo fluxo remove os manifestos e depois
 
 | Testes | Linhas | Branches | Mínimo |
 |---|---|---|---|
-| 90 | 98,4% | 88,5% | 80% |
+| 95 | 98,5% | 88,0% | 80% |
 
 Medido com o JaCoCo em 29/12/2026. O número atual sai no resumo de cada execução do [CI](https://github.com/Teplotax/g52-billing-service-tech-challenge/actions), com o relatório completo no artefato `jacoco`. Os badges são da última análise da `main`.
 
