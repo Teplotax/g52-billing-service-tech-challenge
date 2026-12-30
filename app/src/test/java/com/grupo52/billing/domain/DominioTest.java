@@ -36,7 +36,7 @@ class DominioTest {
         assertThat(p.recusar("1", "x".repeat(300), AGORA)).isTrue();
         assertThat(p.getDetalhe()).hasSize(200);
         assertThat(p.recusar("1", "y", AGORA)).isFalse();
-        assertThat(p.confirmar("1", "pix", AGORA)).isFalse();
+        assertThat(p.recusar("2", "z", AGORA)).isTrue();
         assertThat(p.cancelar("saga", AGORA)).isTrue();
         assertThat(p.cancelar("saga", AGORA)).isFalse();
         assertThat(p.estornar("tardio", AGORA)).isTrue();
@@ -44,6 +44,24 @@ class DominioTest {
 
         Pagamento aprovado = pagamento(StatusPagamento.APROVADO);
         assertThat(aprovado.cancelar("x", AGORA)).isFalse();
-        assertThat(aprovado.pendente()).isFalse();
+        assertThat(aprovado.emAberto()).isFalse();
+        assertThat(aprovado.confirmar("1", "pix", AGORA)).isFalse();
+    }
+
+    @Test
+    void recusadoAindaPodeSerPagoERenovado() {
+        Pagamento p = pagamento(StatusPagamento.PENDENTE);
+        assertThat(p.vencido(AGORA)).isFalse();
+        p.recusar("1", "cc_rejected", AGORA);
+        p.renovar("pref-2", "https://mp/2", AGORA.plusHours(24), AGORA);
+        assertThat(p.getStatus()).isEqualTo(StatusPagamento.PENDENTE);
+        assertThat(p.getLink()).isEqualTo("https://mp/2");
+        assertThat(p.vencido(AGORA)).isFalse();
+        assertThat(p.vencido(AGORA.plusHours(24))).isTrue();
+
+        p.recusar("2", "cc_rejected", AGORA);
+        assertThat(p.confirmar("3", "pix", AGORA)).isTrue();
+        assertThat(p.getStatus()).isEqualTo(StatusPagamento.APROVADO);
+        assertThat(p.getDetalhe()).isNull();
     }
 }

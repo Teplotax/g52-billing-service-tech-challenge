@@ -1,5 +1,6 @@
 package com.grupo52.billing.gateway.mercadopago;
 
+import com.grupo52.billing.observability.EventosNegocio;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatusCode;
@@ -15,6 +16,7 @@ import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -102,11 +104,13 @@ public class MercadoPagoClient {
         try {
             return chamada.get();
         } catch (RestClientResponseException e) {
+            EventosNegocio.integracaoFalha("MERCADO_PAGO", operacao, e);
             HttpStatusCode s = e.getStatusCode();
             boolean tecnico = s.is5xxServerError() || s.value() == 429;
             throw new MercadoPagoException("mercado pago respondeu " + s.value() + " ao " + operacao + ": "
                     + e.getResponseBodyAsString(), tecnico, e);
         } catch (RestClientException e) {
+            EventosNegocio.integracaoFalha("MERCADO_PAGO", operacao, e);
             throw new MercadoPagoException("falha ao " + operacao + " no mercado pago: " + e.getMessage(), true, e);
         }
     }
@@ -119,9 +123,10 @@ public class MercadoPagoClient {
         } catch (NumberFormatException e) {
             log.warn("external_reference fora do padrão: {}", ref);
         }
+        String criado = texto(p, "date_created");
         BigDecimal valor = p.hasNonNull("transaction_amount") ? p.get("transaction_amount").decimalValue() : null;
         return new PagamentoMp(texto(p, "id"), texto(p, "status"), texto(p, "status_detail"), osId, valor,
-                texto(p, "payment_method_id"));
+                texto(p, "payment_method_id"), criado == null ? null : OffsetDateTime.parse(criado).toInstant());
     }
 
     private static String texto(JsonNode n, String campo) {
